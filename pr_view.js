@@ -21,7 +21,7 @@ async function loadPR(){
           if(!de.open||de.children.length>1)return;
           for(const path of p.matches){link(de,(path.startsWith(prefix)?'规范目录 · ':'目录外 · ')+path,PRROOT+'/pull/'+p.number+'/files');add(de,'br','')}
           link(de,'查看当前提交的 CI 检查',PRROOT+'/pull/'+p.number+'/checks');add(de,'br','');link(de,'查看 base 版本的 CODEOWNERS',PRROOT+'/blob/'+p.baseRefOid+'/.github/CODEOWNERS');add(de,'h4','GitHub 待检视请求');add(de,'p',p.requested.join('、')||'未列出待检视人');
-          add(de,'h4','按 PR 改动路径匹配的 CODEOWNERS');for(const g of p.ownerGroups)add(de,'p',(g.approved?'已见成员批准':'未见成员批准')+' · '+g.anyOf.join(' / '));
+          add(de,'h4','按 PR 改动路径匹配的 CODEOWNERS');for(const g of p.ownerGroups){const group=add(de,'details','');add(group,'summary',(g.approved?'已见成员批准':'未见成员批准')+' · '+(g.candidates||g.anyOf).join(' / '));for(const path of g.files||[])add(group,'pre',path)}
           if(!p.ownerGroups.length)add(de,'p','未识别匹配组');
           add(de,'h4','ShyRa1n 的公开检视与线程回复');for(const r of p.myReviews){link(de,r.state,r.url);if(r.text)add(de,'pre',r.text)}
           for(const t of p.threads){add(de,'strong',t.resolved?'已解决线程':'未解决线程');for(const c of t.comments){link(de,c.user,c.url);add(de,'pre',c.text)}}

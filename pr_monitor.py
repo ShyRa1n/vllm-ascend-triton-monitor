@@ -31,15 +31,25 @@ def read_pr(n,field):
     return query('{'+REPO+'{pullRequest(number:'+str(n)+'){'+field+'}}}')['repository']['pullRequest']
 def files(c=None):
     return 'files(first:80'+arg(c)+'){nodes{path} '+PAGE+'}'
-def open_prs():
-    c=None
+def open_prs(file_cache):
+    items=[]; c=None
     while True:
-        result=query('{'+REPO+'{pullRequests(states:OPEN,first:50,orderBy:{field:CREATED_AT,direction:ASC}'+arg(c)+'){nodes{number title isDraft headRefOid baseRefOid baseRefName updatedAt '+files()+'} '+PAGE+'}}}')['repository']['pullRequests']
-        for p in result['nodes']:
-            p['paths']=[x['path'] for x in walk(p.pop('files'),lambda cursor:read_pr(p['number'],files(cursor))['files'])]
-            yield p
+        result=query('{'+REPO+'{pullRequests(states:OPEN,first:100,orderBy:{field:CREATED_AT,direction:ASC}'+arg(c)+'){nodes{number title author{login} isDraft headRefOid baseRefOid baseRefName updatedAt} '+PAGE+'}}}')['repository']['pullRequests']
+        items.extend(result['nodes'])
         if not result['pageInfo']['hasNextPage']:break
         c=result['pageInfo']['endCursor']
+    def key(p):return str(p['number'])+'-'+p['headRefOid']+'-'+p['baseRefOid']
+    missing=[p for p in items if key(p) not in file_cache]
+    for start in range(0,len(missing),40):
+        chunk=missing[start:start+40]
+        data=query('{'+REPO+'{'+ ' '.join('p'+str(p['number'])+':pullRequest(number:'+str(p['number'])+'){'+files()+'}' for p in chunk)+'}}')['repository']
+        for p in chunk:
+            file_cache[key(p)]=[x['path'] for x in walk(data['p'+str(p['number'])]['files'],lambda c:read_pr(p['number'],files(c))['files'])]
+    for p in items:p['paths']=file_cache[key(p)]
+    live={key(p) for p in items}
+    for k in list(file_cache):
+        if k not in live:del file_cache[k]
+    return items
 
 def owner_rules(text):
     result=[]
@@ -51,18 +61,23 @@ def owner_rules(text):
         result.append((re.compile(('^' if '/' in pat else r'(?:^|/)')+rx+r'(?:/|$)'),vals[1:]))
     return result[::-1]
 def owners(paths,rules):
-    groups=set()
+    groups={}
     for path in paths:
         for pat,names in rules:
             if pat.search(path):
-                if names:groups.add(tuple(names))
+                if names:groups.setdefault(tuple(names),[]).append(path)
                 break
-    return sorted(groups)
+    return groups
 
 def extra(p):
     # Read only public diff bytes, never execute fork content. Search added JIT definitions.
     u='https://github.com/vllm-project/vllm-ascend/pull/'+str(p['number'])+'.diff'
-    with urlopen(Request(u,headers={'User-Agent':'triton-dashboard'}),timeout=20) as r:b=r.read(10000001)
+    try:
+        with urlopen(Request(u,headers={'User-Agent':'triton-dashboard'}),timeout=20) as r:b=r.read(10000001)
+    except (HTTPError,OSError):
+        # Fixed official API endpoint only. Never forward a token to a fork.
+        api='https://api.github.com/repos/vllm-project/vllm-ascend/pulls/'+str(p['number'])
+        with urlopen(Request(api,headers={'User-Agent':'triton-dashboard','Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github.diff'}),timeout=30) as r:b=r.read(10000001)
     if len(b)>10000000:raise ValueError('diff size')
     s=b.decode('utf8','replace')
     if not s.startswith('diff --git '):raise ValueError('diff unavailable')
@@ -100,12 +115,14 @@ def details(p,x,rules):
         if 'login' in v:requests.append('@'+v['login'])
         elif 'slug' in v:requests.append('@'+v['organization']['login']+'/'+v['slug'])
     roll=(x['commits']['nodes'] or [{}])[-1].get('commit',{}).get('statusCheckRollup') or {}
-    p.update(ci=roll.get('state','UNKNOWN'),review=x['reviewDecision'],reviewed=any(r['state'] not in ('PENDING','DISMISSED') for r in reviews),requested=requests,myReviews=mine,threads=threads,ownerGroups=[dict(anyOf=g,approved=any(approvals.get(i.lstrip('@').lower())=='APPROVED' for i in g)) for g in owners(p['paths'],rules)])
+    author=(p.get('author') or {}).get('login','').lower()
+    p.update(ci=roll.get('state','UNKNOWN'),review=x['reviewDecision'],reviewed=any(r['state'] not in ('PENDING','DISMISSED') for r in reviews),requested=requests,myReviews=mine,threads=threads,ownerGroups=[dict(anyOf=g,files=paths,candidates=[i for i in g if i.lstrip('@').lower()!=author],approved=any(approvals.get(i.lstrip('@').lower())=='APPROVED' for i in g)) for g,paths in owners(p['paths'],rules).items()])
 def main(out):
     inv=json.loads((out/'inventory.json').read_text('utf8'));known={r['path'] for r in inv['rows']}
-    prs=list(open_prs());print('open',len(prs),flush=True)
     cache=Path('pr-cache.json')
     prior=json.loads(cache.read_text()) if cache.exists() else {}
+    file_cache=prior.pop('_files',{});prs=open_prs(file_cache);print('open',len(prs),flush=True)
+    attempts=prior.pop('_attempts',{})
     nextcache={};work=[]
     for p in prs:
         p['matches']=sorted(f for f in p['paths'] if f.endswith('.py') and (f.startswith(PREFIX) or f in known))
@@ -115,13 +132,15 @@ def main(out):
         elif any(f.startswith('vllm_ascend/') and f.endswith('.py') and f not in p['matches'] for f in p['paths']):work.append(p)
     # Incrementally inspect unknown paths; path matches and metadata are refreshed every run.
     work.sort(key=lambda p:p['updatedAt'],reverse=True)
+    work.sort(key=lambda p:attempts.get(p['_key'],0))
     def inspect_one(p):
         try:return p['_key'],extra(p)
         except Exception:return p['_key'],None
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
         for key,hits in pool.map(inspect_one,work[:200]):
             if hits is not None:nextcache[key]=hits
-    cache.write_text(json.dumps(nextcache))
+            else:attempts[key]=int(time.time())
+    cache.write_text(json.dumps(dict(nextcache,_files=file_cache,_attempts={p['_key']:attempts[p['_key']] for p in work if p['_key'] in attempts and p['_key'] not in nextcache})))
     pending=sum(p['_key'] not in nextcache for p in work)
     selected=[]
     for p in prs:
@@ -129,11 +148,16 @@ def main(out):
         if p['matches']:selected.append(p)
     print('candidates',len(selected),'pending extra checks',pending,flush=True)
     rulesets={}
-    for p in selected:
-        base=p['baseRefOid']
-        if base not in rulesets:
-            data=query('{'+REPO+'{object(expression:'+json.dumps(base+':.github/CODEOWNERS')+'){... on Blob{text}}}}')
-            rulesets[base]=owner_rules((data['repository']['object'] or {}).get('text') or '')
+    bases=sorted({p['baseRefOid'] for p in selected})
+    # Many historical PR base commits share identical CODEOWNERS content.
+    parsed={}
+    for i in range(0,len(bases),16):
+        chunk=bases[i:i+16]
+        data=query('{'+REPO+'{'+ ' '.join('b'+b+':object(expression:'+json.dumps(b+':.github/CODEOWNERS')+'){... on Blob{oid text}}' for b in chunk)+'}}')['repository']
+        for base in chunk:
+            blob=data['b'+base] or {}
+            if blob.get('oid') not in parsed:parsed[blob.get('oid')]=owner_rules(blob.get('text') or '')
+            rulesets[base]=parsed[blob.get('oid')]
     for i in range(0,len(selected),8):
         batch=selected[i:i+8]
         facets='reviewDecision '+REQ()+' '+REV()+' '+THREADS()+' commits(last:1){nodes{commit{statusCheckRollup{state}}}}'
