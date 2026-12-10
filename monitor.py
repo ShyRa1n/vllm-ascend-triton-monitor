@@ -7,6 +7,7 @@ import hashlib
 import json
 import re
 import subprocess
+import shutil
 import time
 from test_links import analyze
 from pathlib import Path
@@ -59,6 +60,8 @@ def build(repo, out):
     for r in rows:
         if r['cat']=='其他与辅助函数': r['cat']='其他计算'
     out.mkdir(exist_ok=True, parents=True)
+    shutil.copytree(HERE/'fonts',out/'fonts',dirs_exist_ok=True)
+    shutil.copy2(HERE/'evidence.js',out/'evidence.js')
     state = out/'inventory.json'
     old = json.loads(state.read_text('utf-8')) if state.exists() else {}
     prior = {r['id']:r for r in old.get('rows',[]) } if old.get('repo')==str(repo) and 'audit' in old else {}
