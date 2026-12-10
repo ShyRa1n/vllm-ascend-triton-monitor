@@ -10,6 +10,7 @@ def analyze(repo, rows, errors):
     kernels = {module(r['path'])+'.'+r['name']:r for r in rows}
     graph, starts, sites = defaultdict(set), {}, defaultdict(set)
     helper_calls=set()
+    definitions={}
     for base in ('vllm_ascend','tests/ut','tests/e2e'):
         for f in sorted((repo/base).rglob('*.py')):
             rel=f.relative_to(repo).as_posix()
@@ -61,6 +62,8 @@ def analyze(repo, rows, errors):
                         inspect(n.body,mod+'.'+n.name,ns,n.name)
                     elif isinstance(n,(ast.FunctionDef,ast.AsyncFunctionDef)):
                         key=owner+'.'+n.name
+                        if base=='vllm_ascend':
+                            definitions[key]=(rel,n.lineno)
                         if base.startswith('tests') and (f.name.startswith('test_') or f.name.endswith('_test.py')) and n.name.startswith('test_'):
                             starts[key]=(base.split('/')[-1],rel,n.lineno)
                         inspect(n.body,key,{**ns,'self':mod+'.'+cls},cls)
@@ -135,4 +138,5 @@ def analyze(repo, rows, errors):
                 continue
             for parent in sorted(rev[node]-seen):
                 seen.add(parent);todo.append((parent,[parent]+path))
-    return [r for k,r in kernels.items() if k in sites], {'helpers':sorted(helper_calls-sites.keys()),'unresolved':sorted(kernels.keys()-sites.keys()-helper_calls),'tests':{s:sum(a[0]==s for a in starts.values()) for s in ('ut','e2e')}}
+    used={node for k in sites for path in kernels[k]['callers'] for node in path}
+    return [r for k,r in kernels.items() if k in sites], {'definitions':{n:definitions[n] for n in sorted(used & definitions.keys())},'helpers':sorted(helper_calls-sites.keys()),'unresolved':sorted(kernels.keys()-sites.keys()-helper_calls),'tests':{s:sum(a[0]==s for a in starts.values()) for s in ('ut','e2e')}}

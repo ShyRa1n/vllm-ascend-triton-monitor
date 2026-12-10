@@ -14,3 +14,11 @@ python monitor.py --repo upstream --out site
 ```
 
 在浏览器打开生成的 HTML 即可。云端更新无需本地程序或 Codex 在线。
+
+## 调用与 PR 口径
+
+实现目录以仓库相对前缀 `vllm_ascend/ops/triton/` 判定。目录外的生产 kernel 保留在清单，可单独筛选。生产调用图是按函数解析的静态代表路径，最多 10 个节点，动态分派和运行次数未知。路径中可定位的函数链接到扫描提交。
+
+PR 面板每轮分页枚举上游所有开放 PR，包含 Draft。规范目录 Python 文件或 main 已识别 kernel 文件的改动直接列为候选。其他生产 Python 路径通过公开 diff 增量查找新增的 JIT 装饰器，每轮最多补查 200 个 PR，未完成数随快照发布。候选文件不代表已经启动过 kernel。扫描不会检出或执行 PR 代码。
+
+CI 来自 head 提交的 GitHub statusCheckRollup。检视结论、待检视人、ShyRa1n 的公开 PR review 和参与的行内线程分别展示。线程最后发言者只用于辅助跟进。CODEOWNERS 来自 PR base 提交，按最后一条匹配规则为准，组内批准仅按能识别的 GitHub 用户检视记录判断。团队成员及分支保护的最终合并条件需在 GitHub 确认。

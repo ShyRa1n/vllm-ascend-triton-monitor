@@ -44,7 +44,8 @@ function renderEvidence(cell,row){
     add(body,'h4','生产调用链 · 静态分析');
     add(body,'p',row.path.startsWith('vllm_ascend/ops/triton/')?'实现路径符合规范':'实现路径不符合规范');
     for(const [file,line] of row.launch){const link=add(body,'a','启动或绑定 · '+file+' #L'+line);link.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+file+'#L'+line;link.target='_blank';add(body,'br','')}
-    for(const path of row.callers||[])add(body,'pre',path.join(' → '));
+    add(body,'p','每条链从上层调用者读到 kernel。显示静态可解析的代表路径，最多 10 个节点。');
+    for(const path of row.callers||[]){const line=add(body,'pre','');for(const [i,node] of path.entries()){if(i)add(line,'span',' → ');const loc=d.audit.definitions?.[node];if(!loc){add(line,'span',node);continue}const a=add(line,'a',node);a.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+loc[0]+'#L'+loc[1];a.target='_blank'}}
     if(!row.callers?.length)add(body,'p','未解析到生产上层调用者');
     for(const [suite,files] of suites){
       add(body,'h4',suite+' · '+files.length+' 个文件');
