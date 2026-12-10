@@ -47,6 +47,7 @@ function renderEvidence(cell,row){
     add(body,'p','每条链从上层调用者读到 kernel。显示静态可解析的代表路径，最多 10 个节点。');
     for(const path of row.callers||[]){const line=add(body,'pre','');for(const [i,node] of path.entries()){if(i)add(line,'span',' → ');const loc=d.audit.definitions?.[node];if(!loc){add(line,'span',node);continue}const a=add(line,'a',node);a.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+loc[0]+'#L'+loc[1];a.target='_blank'}}
     if(!row.callers?.length)add(body,'p','未解析到生产上层调用者');
+    relatedPRs(body,row.path);
     for(const [suite,files] of suites){
       add(body,'h4',suite+' · '+files.length+' 个文件');
       for(const [path,cases] of files){

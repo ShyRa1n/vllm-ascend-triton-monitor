@@ -1,4 +1,16 @@
 const PRROOT='https://github.com/vllm-project/vllm-ascend';
+let prsByPath=null;
+function relatedPRs(body,path){
+  const container=add(body,'div','');add(container,'h4','修改同一实现文件的开放 PR');
+  function paint(){
+    while(container.children.length>1)container.lastChild.remove();
+    if(!prsByPath){add(container,'p','PR 快照尚未读取');return}
+    const group=prsByPath.get(path)||[];
+    if(!group.length)add(container,'p','当前快照未匹配到 PR');
+    for(const p of group){const a=add(container,'a','#'+p.number+' · '+(p.isDraft?'Draft':'Open')+' · '+p.title);a.href=PRROOT+'/pull/'+p.number;a.target='_blank';add(container,'br','')}
+  }
+  paint();container.className='related-prs';container.repaint=paint;
+}
 async function loadPR(){
   const area=el('prwatch'),summary=el('prsummary'),rows=el('prrows'),prefix='vllm_ascend/ops/triton/';
   const link=(parent,label,href)=>{let a=add(parent,'a',label);a.href=href;a.target='_blank';a.rel='noopener';return a};
@@ -8,6 +20,8 @@ async function loadPR(){
     const ci=p=>({SUCCESS:'CI pass',ERROR:'CI failed',FAILURE:'CI failed',PENDING:'CI run',EXPECTED:'CI 等待'})[p.ci]||'CI 未报告';
     const flags=p=>[p.isDraft?'Draft':'Open',ci(p),p.reviewed?'Reviewed':'未检视',...(p.matches.some(f=>!f.startsWith(prefix))?['路径不合规']:[]),...(p.threads.length||p.myReviews.length?['我的检视']:[]),...(p.threads.some(t=>!t.resolved&&t.comments.at(-1)?.user.toLowerCase()==='shyra1n')?['等待他人回复']:[]),...(p.threads.some(t=>!t.resolved&&t.comments.at(-1)?.user.toLowerCase()!=='shyra1n')?['已有回复待看']:[]),...(p.threads.some(t=>!t.resolved)?['我的未解决线程']:[])];
     const sorted=data.rows.sort((a,b)=>b.updatedAt.localeCompare(a.updatedAt));
+    prsByPath=new Map();for(const p of sorted)for(const f of p.matches){if(!prsByPath.has(f))prsByPath.set(f,[]);prsByPath.get(f).push(p)}
+    for(const box of document.querySelectorAll('.related-prs'))box.repaint();
     el('refreshPR').onclick=loadPR;summary.textContent='采集于 '+data.time+' · 扫描 '+data.openCount+' 个开放 PR · '+sorted.length+' 个 Triton 候选 · '+data.pending+' 个 PR 尚待补查目录外改动。';
     function renderPR(){
       rows.replaceChildren();const results=sorted.filter(p=>(!filter.value||flags(p).includes(filter.value))&&(p.number+' '+p.title+' '+p.matches.join(' ')+' '+p.requested.join(' ')).toLowerCase().includes(q.value.trim().toLowerCase()));
