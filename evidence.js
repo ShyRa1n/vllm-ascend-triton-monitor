@@ -7,29 +7,57 @@ function byTestFile(cases) {
   return [...files].sort(([a], [b]) => a.localeCompare(b));
 }
 
-function renderEvidence(cell, row) {
-  const suites = [['CPU UT', byTestFile(row.ut)], ['NPU E2E', byTestFile(row.e2e)]];
-  const details = add(cell, 'details', '');
-  add(details, 'summary', suites.map(([suite, files]) => suite+' · '+files.length+' 个文件').join('　/　'));
-  details.ontoggle = () => {
-    if (!details.open || details.children.length > 1) return;
-    for (const [suite, files] of suites) {
-      add(details, 'h4', suite+' · '+files.length+' 个文件');
-      for (const [path, cases] of files) {
-        const file = add(details, 'details', '');
-        file.className = 'test-file';
-        add(file, 'summary', path+'　·　'+cases.size+' 个关联用例');
-        file.ontoggle = () => {
-          if (!file.open || file.children.length > 1) return;
-          for (const e of [...cases.values()].sort((a,b)=>a.line-b.line)) {
-            const prefix=path.replace(/\.py$/, '').replaceAll('/', '.')+'.';
-            const link=add(file,'a',e.case.replace(prefix,'')+' · L'+e.line);
-            link.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+path+'#L'+e.line;
-            link.target='_blank';
-            add(file,'pre',e.chain.join(' → '));
+const wide = matchMedia('(min-width: 1500px)');
+const reduced = matchMedia('(prefers-reduced-motion: reduce)');
+let trigger, closeTimer;
+function clearEvidence(){
+  clearTimeout(closeTimer);
+  const dlg=document.querySelector('#drawer');
+  if(dlg.open) dlg.close();
+  dlg.classList.remove('closing');
+  if(trigger){trigger.setAttribute('aria-expanded','false');trigger.closest('tr')?.classList.remove('selected-row');trigger=null}
+  document.querySelector('.panel-content')?.remove();
+}
+function dismiss(){
+  const button=trigger,dlg=document.querySelector('#drawer');
+  const finish=()=>{clearEvidence();if(button?.isConnected)button.focus({preventScroll:true})};
+  if(dlg.open&&!reduced.matches){dlg.classList.add('closing');clearTimeout(closeTimer);closeTimer=setTimeout(finish,160)}
+  else finish();
+}
+wide.addEventListener('change',clearEvidence);
+document.addEventListener('DOMContentLoaded',()=>{
+  const dlg=document.querySelector('#drawer');
+  dlg.oncancel=e=>{e.preventDefault();dismiss()};
+  dlg.onclick=e=>{if(e.target===dlg && e.clientX<dlg.getBoundingClientRect().left)dismiss()};
+});
+function renderEvidence(cell,row){
+  const suites=[['CPU UT',byTestFile(row.ut)],['NPU E2E',byTestFile(row.e2e)]];
+  const btn=add(cell,'button',suites.map(([name,files])=>name.replace('CPU ','').replace('NPU ','')+' '+files.length).join(' · ')+' 个文件');
+  btn.className='inspect';btn.setAttribute('aria-expanded','false');
+  btn.onclick=()=>{
+    if(trigger===btn){dismiss();return}
+    clearEvidence();trigger=btn;btn.setAttribute('aria-expanded','true');btn.closest('tr').classList.add('selected-row');
+    const host=el(wide.matches?'dock':'drawer'),panel=add(host,'div','');panel.className='panel-content';
+    const head=add(panel,'div','');head.className='panel-head';add(head,'strong',row.name);
+    const close=add(head,'button','关闭');close.onclick=dismiss;
+    const body=add(panel,'div','');body.className='panel-body';
+    for(const [suite,files] of suites){
+      add(body,'h4',suite+' · '+files.length+' 个文件');
+      for(const [path,cases] of files){
+        const button=add(body,'button',path+'　·　'+cases.size+' 个关联用例');button.className='file-toggle';button.setAttribute('aria-expanded','false');
+        const fold=add(body,'div','');fold.className='file-fold';fold.inert=true;
+        const inner=add(fold,'div','');
+        button.onclick=()=>{
+          const open=button.getAttribute('aria-expanded')!=='true';
+          if(open&&!inner.childElementCount)for(const e of [...cases.values()].sort((a,b)=>a.line-b.line)){
+            const link=add(inner,'a',e.case.replace(path.slice(0,-3).replaceAll('/','.')+'.','')+' · L'+e.line);
+            link.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+path+'#L'+e.line;link.target='_blank';
+            add(inner,'pre',e.chain.join(' → '));
           }
+          fold.inert=!open;button.setAttribute('aria-expanded',String(open));fold.classList.toggle('expanded',open)
         };
       }
     }
+    if(!wide.matches){host.showModal();close.focus({preventScroll:true})}
   };
 }
