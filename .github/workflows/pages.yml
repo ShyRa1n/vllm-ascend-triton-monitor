@@ -1,0 +1,65 @@
+name: Update Triton dashboard
+on:
+  schedule:
+    - cron: '17 * * * *'
+  workflow_dispatch:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: triton-pages
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: vllm-project/vllm-ascend
+          ref: main
+          path: upstream
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.13'
+      - name: Read previous published inventory
+        env:
+          SITE: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}
+        run: |
+          mkdir -p site
+          status=$(curl -sS -L --retry 3 -o previous.json -w '%{http_code}' "$SITE/inventory.json")
+          case "$status" in
+            200) cp previous.json site/inventory.json ;;
+            404) echo "First publication" ;;
+            *) echo "Previous site returned $status"; exit 1 ;;
+          esac
+      - name: Rebuild and verify inventory
+        run: |
+          python monitor.py --repo upstream --out site
+          python - <<'PY'
+          import json, re, subprocess
+          from pathlib import Path
+          d=json.loads(Path('site/inventory.json').read_text())
+          page=Path('site/index.html').read_text()
+          assert d['rows'] and not d['errors'], d['errors']
+          assert d['commit']==subprocess.check_output(['git','-C','upstream','rev-parse','HEAD'],text=True).strip()
+          assert d==json.loads(re.search(r'<script id="snapshot" type="application/json">(.*?)</script>',page,re.S)[1])
+          Path('site/version.js').write_text('window.tritonSnapshot='+json.dumps(d['commit'])+';')
+          PY
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: site
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.deploy.outputs.page_url }}
+    steps:
+      - id: deploy
+        uses: actions/deploy-pages@v4
