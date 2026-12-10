@@ -116,6 +116,16 @@ def analyze(repo, rows, errors):
     for src,targets in graph.items():
         for dst in targets: rev[dst].add(src)
     for k in sites:
+        todo=deque([(k,[k])]); visited={k}; paths=[]
+        while todo:
+            node,path=todo.popleft()
+            parents=sorted(x for x in rev[node] if x.startswith(('vllm_ascend.','vllm.','torch.ops.')) and x not in path)
+            if not parents or len(path)>=10:
+                if len(path)>1: paths.append(path)
+            for parent in parents:
+                if len(path)<10 and parent not in visited:
+                    visited.add(parent);todo.append((parent,[parent]+path))
+        kernels[k]['callers']=paths or [[p,k] for p in sorted(rev[k]) if p.startswith(('vllm','torch.ops.'))]
         todo=deque([(k,[k])]); seen={k}
         while todo:
             node,path=todo.popleft()

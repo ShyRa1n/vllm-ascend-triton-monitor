@@ -48,6 +48,15 @@ jobs:
           assert d==json.loads(re.search(r'<script id="snapshot" type="application/json">(.*?)</script>',page,re.S)[1])
           Path('site/version.js').write_text('window.tritonSnapshot='+json.dumps(d['commit'])+';')
           PY
+      - uses: actions/cache@v4
+        with:
+          path: pr-cache.json
+          key: triton-pr-diffs-v1-${{ github.run_id }}
+          restore-keys: triton-pr-diffs-v1-
+      - name: Scan open Triton pull requests
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python pr_monitor.py site
       - uses: actions/upload-pages-artifact@v3
         with:
           path: site

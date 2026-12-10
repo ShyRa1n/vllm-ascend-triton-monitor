@@ -62,6 +62,7 @@ def build(repo, out):
     out.mkdir(exist_ok=True, parents=True)
     shutil.copytree(HERE/'fonts',out/'fonts',dirs_exist_ok=True)
     shutil.copy2(HERE/'evidence.js',out/'evidence.js')
+    shutil.copy2(HERE/'pr_view.js',out/'pr_view.js')
     state = out/'inventory.json'
     old = json.loads(state.read_text('utf-8')) if state.exists() else {}
     prior = {r['id']:r for r in old.get('rows',[]) } if old.get('repo')==str(repo) and 'audit' in old else {}
