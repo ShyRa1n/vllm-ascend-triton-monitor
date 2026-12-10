@@ -1,5 +1,5 @@
 """Read-only public PR monitor. No PR code is checked out or executed."""
-import concurrent.futures, datetime, hashlib, json, os, re, sys, time
+import ast, datetime, json, os, re, sys, time
 from pathlib import Path
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
@@ -69,24 +69,58 @@ def owners(paths,rules):
                 break
     return groups
 
-def extra(p):
-    # Read only public diff bytes, never execute fork content. Search added JIT definitions.
-    u='https://github.com/vllm-project/vllm-ascend/pull/'+str(p['number'])+'.diff'
-    try:
-        with urlopen(Request(u,headers={'User-Agent':'triton-dashboard'}),timeout=20) as r:b=r.read(10000001)
-    except (HTTPError,OSError):
-        # Fixed official API endpoint only. Never forward a token to a fork.
-        api='https://api.github.com/repos/vllm-project/vllm-ascend/pulls/'+str(p['number'])
-        with urlopen(Request(api,headers={'User-Agent':'triton-dashboard','Authorization':'Bearer '+os.environ['GH_TOKEN'],'Accept':'application/vnd.github.diff'}),timeout=30) as r:b=r.read(10000001)
-    if len(b)>10000000:raise ValueError('diff size')
-    s=b.decode('utf8','replace')
-    if not s.startswith('diff --git '):raise ValueError('diff unavailable')
-    hit=set();path=''
-    for line in s.splitlines():
-        if line.startswith('+++ '):path=line[6:] if line.startswith('+++ b/') else ''
-        if path.startswith('vllm_ascend/') and path.endswith('.py') and re.match(r'^\+\s*@(?:[\w.]+\.)?jit\b',line):
-            hit.add(path)
-    return sorted(hit)
+def has_jit(source):
+    if 'jit' not in source:return False
+    tree=ast.parse(source)
+    aliases={}
+    for n in ast.walk(tree):
+        if isinstance(n,ast.Import):
+            aliases.update({a.asname or a.name:a.name for a in n.names})
+        elif isinstance(n,ast.ImportFrom):
+            aliases.update({a.asname or a.name:f'{n.module}.{a.name}' for a in n.names})
+    for n in ast.walk(tree):
+        if not isinstance(n,ast.FunctionDef):continue
+        for dec in n.decorator_list:
+            name=ast.unparse(dec.func if isinstance(dec,ast.Call) else dec)
+            head,dot,tail=name.partition('.')
+            if re.search(r'(?:^|\.)triton(?:\.runtime(?:\.jit)?)?\.jit$',aliases.get(head,head)+dot+tail):return True
+    return False
+
+def check_heads(prs,known,cache):
+    pending={};active=set()
+    for p in prs:
+        p['matches']=sorted(f for f in p['paths'] if f.endswith('.py') and (f.startswith(PREFIX) or f in known))
+        p['_blobs']=[]
+        for f in p['paths']:
+            if f in p['matches'] or not(f.startswith('vllm_ascend/') and f.endswith('.py')):continue
+            expr=p['headRefOid']+':'+f
+            active.add(expr);p['_blobs'].append((expr,f))
+            if expr not in cache:pending[expr]=p['headRefOid']
+    for k in list(cache):
+        if k not in active:del cache[k]
+    # Complete all remaining heads when quota allows. Preserve progress by immutable SHA/path.
+    items=list(reversed(pending));deadline=time.monotonic()+1200
+    for start in range(0,len(items),36):
+        chunk=items[start:start+36];heads=set(pending[k] for k in chunk)
+        fields=' '.join('f'+str(i)+':object(expression:'+json.dumps(k)+'){... on Blob{text isTruncated}}' for i,k in enumerate(chunk))
+        commits=' '.join('h'+h+':object(oid:'+json.dumps(h)+'){oid}' for h in heads)
+        try:data=query('{rateLimit{remaining} '+REPO+'{'+fields+' '+commits+'}}')
+        except (RuntimeError,HTTPError,OSError) as exc:
+            print('Source-query incomplete; preserving prior classifications:',str(exc)[:160],flush=True)
+            break
+        for i,k in enumerate(chunk):
+            obj=data['repository']['f'+str(i)]
+            if not data['repository']['h'+pending[k]]:continue
+            if obj is None:cache[k]=False;continue  # path absent at verified head (deleted)
+            if obj.get('isTruncated') or obj.get('text') is None:continue
+            try:cache[k]=has_jit(obj['text'])
+            except (ValueError,SyntaxError):continue
+        if data['rateLimit']['remaining']<300 or time.monotonic()>deadline:break
+    missing=0
+    for p in prs:
+        blobs=p.pop('_blobs');missing+=any(k not in cache for k,_ in blobs)
+        p['matches']=sorted(set(p['matches'])|{f for k,f in blobs if cache.get(k)})
+    return missing
 def field(name,fields,count=60,c=None):
     return f'{name}(first:{count}{arg(c)})'+'{nodes{'+fields+'} '+PAGE+'}'
 CMT='author{login} bodyText url createdAt'
@@ -122,30 +156,10 @@ def main(out):
     cache=Path('pr-cache.json')
     prior=json.loads(cache.read_text()) if cache.exists() else {}
     file_cache=prior.pop('_files',{});prs=open_prs(file_cache);print('open',len(prs),flush=True)
-    attempts=prior.pop('_attempts',{})
-    nextcache={};work=[]
-    for p in prs:
-        p['matches']=sorted(f for f in p['paths'] if f.endswith('.py') and (f.startswith(PREFIX) or f in known))
-        key=str(p['number'])+'-'+p['headRefOid']+'-'+p['baseRefName']
-        p['_key']=key
-        if key in prior:nextcache[key]=prior[key]
-        elif any(f.startswith('vllm_ascend/') and f.endswith('.py') and f not in p['matches'] for f in p['paths']):work.append(p)
-    # Incrementally inspect unknown paths; path matches and metadata are refreshed every run.
-    work.sort(key=lambda p:p['updatedAt'],reverse=True)
-    work.sort(key=lambda p:attempts.get(p['_key'],0))
-    def inspect_one(p):
-        try:return p['_key'],extra(p)
-        except Exception:return p['_key'],None
-    with concurrent.futures.ThreadPoolExecutor(max_workers=5) as pool:
-        for key,hits in pool.map(inspect_one,work[:200]):
-            if hits is not None:nextcache[key]=hits
-            else:attempts[key]=int(time.time())
-    cache.write_text(json.dumps(dict(nextcache,_files=file_cache,_attempts={p['_key']:attempts[p['_key']] for p in work if p['_key'] in attempts and p['_key'] not in nextcache})))
-    pending=sum(p['_key'] not in nextcache for p in work)
-    selected=[]
-    for p in prs:
-        p['matches']=sorted(set(p['matches'])|set(nextcache.get(p.pop('_key'),[])))
-        if p['matches']:selected.append(p)
+    blobs=prior.get('_blobs',{})
+    pending=check_heads(prs,known,blobs)
+    cache.write_text(json.dumps({'_files':file_cache,'_blobs':blobs}))
+    selected=[p for p in prs if p['matches']]
     print('candidates',len(selected),'pending extra checks',pending,flush=True)
     rulesets={}
     bases=sorted({p['baseRefOid'] for p in selected})
