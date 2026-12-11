@@ -10,6 +10,7 @@ import subprocess
 import shutil
 import time
 from test_links import analyze
+from production_usage import annotate
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -57,6 +58,7 @@ def build(repo, out):
                                  hash=hashlib.sha256(ast.dump(fn).encode()).hexdigest()))
                 break
     rows, audit = analyze(repo,rows,errors)
+    annotate(repo, rows, audit['definitions'])
     for r in rows:
         if r['cat']=='其他与辅助函数': r['cat']='其他计算'
     out.mkdir(exist_ok=True, parents=True)

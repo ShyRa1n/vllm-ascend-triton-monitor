@@ -1,0 +1,108 @@
+{
+  "revision": "167eff9656c7ee1332fb4c0e81ab42c3f5dcd17b",
+  "cases": {
+    "vllm_ascend/worker/v2/sample/gumbel.py::_gumbel_sample_kernel": {
+      "status": "仅见测试调用",
+      "reason": "DFlash 测试调用旧 wrapper。生产 override 将 gumbel_sample 绑定到 categorical_sample。",
+      "watch": [
+        "_gumbel_sample_kernel",
+        "_gumbel_sample",
+        "_gumbel_sample_main",
+        "gumbel_sample"
+      ],
+      "kernelHash": "77ce2fa0de52961bfbbcad3d9987053b82cb51fb3d3b5888a99dcc9f9e098a7f",
+      "evidence": [
+        [
+          "vllm_ascend/worker/v2/sample/gumbel.py",
+          92
+        ],
+        [
+          "tests/e2e/pull_request/two_card/ops/triton/test_dflash_candidate_sampler.py",
+          220
+        ],
+        [
+          "vllm_ascend/triton_kernel_overrides.py",
+          128
+        ]
+      ],
+      "fingerprint": "823903afcd42a7c098f41a9e3039300b0c5c68c0ec5ef9d25499ee9a8a3fccaa"
+    },
+    "vllm_ascend/ops/triton/compressor/compressor_triton.py::_proj_kernel": {
+      "status": "仅见测试调用",
+      "reason": "E2E 调用完整 compressor 并启动投影。模型层先做 c2_project，再进入 compressor_from_projected。",
+      "watch": [
+        "_proj_kernel",
+        "compressor",
+        "compressor_triton",
+        "compressor_from_projected",
+        "c2_project"
+      ],
+      "kernelHash": "01d1a9d926599359c338cb2fd7bdd76ef112de1ee4a0ca3bcd4cff96780bb8a3",
+      "evidence": [
+        [
+          "vllm_ascend/ops/triton/compressor/compressor_triton.py",
+          43
+        ],
+        [
+          "tests/e2e/pull_request/two_card/ops/triton/test_compressor_triton.py",
+          47
+        ],
+        [
+          "vllm_ascend/models/deepseek_v41/compressor.py",
+          80
+        ]
+      ],
+      "fingerprint": "3885099dfcb11a9b3802535056c289082341fa6b4cc10d1c970a8df6d29431b6"
+    },
+    "vllm_ascend/ops/triton/fla/chunk_o.py::chunk_fwd_kernel_o": {
+      "status": "仅见 mock 调用",
+      "reason": "CPU UT 替换 kernel 后验证 wrapper 传参。生产 FLA 路径启动 Ascend C 实现。",
+      "watch": [
+        "chunk_fwd_kernel_o",
+        "chunk_fwd_o",
+        "chunk_fwd_o_vllm"
+      ],
+      "kernelHash": "d3481071544a129e8de1861dbc2bea83d15f241b21e292cc1f019b58f05ed0eb",
+      "evidence": [
+        [
+          "vllm_ascend/ops/triton/fla/chunk_o.py",
+          26
+        ],
+        [
+          "tests/ut/ops/test_gdn_chunk_meta.py",
+          104
+        ],
+        [
+          "vllm_ascend/ops/triton/fla/chunk.py",
+          226
+        ]
+      ],
+      "fingerprint": "c78273715d3bae18b1af5ae7b36fd0db4434063ff063d90de901b439c1272446"
+    },
+    "vllm_ascend/ops/triton/fla/layernorm_guard.py::layer_norm_fwd_kernel": {
+      "status": "已标注遗留",
+      "reason": "FLA 文件头标明此副本未使用。同名 UT 导入另一份 LayerNormFn。",
+      "watch": [
+        "layer_norm_fwd_kernel",
+        "layernorm_guard",
+        "LayerNormFn"
+      ],
+      "kernelHash": "2b970192679583b1e11d5bb88dd50761a64f39886aac9d1cc9741d8f34be5158",
+      "evidence": [
+        [
+          "vllm_ascend/ops/triton/fla/layernorm_guard.py",
+          25
+        ],
+        [
+          "vllm_ascend/ops/triton/fla/layernorm_guard.py",
+          7
+        ],
+        [
+          "tests/ut/ops/test_layernorm.py",
+          15
+        ]
+      ],
+      "fingerprint": "46f912194cbd3256e5bddf8c07aec8ff0a8e4015cf78c5cc6e5f0c89998df3e8"
+    }
+  }
+}

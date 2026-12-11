@@ -41,6 +41,14 @@ function renderEvidence(cell,row){
     const head=add(panel,'div','');head.className='panel-head';add(head,'strong',row.name);
     const close=add(head,'button','关闭');close.onclick=dismiss;
     const body=add(panel,'div','');body.className='panel-body';
+    add(body,'h4','生产调用状态 · '+row.usage.status);
+    add(body,'p',row.usage.reason);
+    const revision=row.usage.revision||d.commit;
+    for(const [file,line] of row.usage.evidence){
+      const link=add(body,'a',file+' #L'+line+' · '+revision.slice(0,8));
+      link.href='https://github.com/vllm-project/vllm-ascend/blob/'+revision+'/'+file+'#L'+line;
+      link.target='_blank';add(body,'br','')
+    }
     add(body,'h4','生产调用链 · 静态分析');
     add(body,'p',row.path.startsWith('vllm_ascend/ops/triton/')?'实现路径符合规范':'实现路径不符合规范');
     for(const [file,line] of row.launch){const link=add(body,'a','启动或绑定 · '+file+' #L'+line);link.href='https://github.com/vllm-project/vllm-ascend/blob/'+d.commit+'/'+file+'#L'+line;link.target='_blank';add(body,'br','')}

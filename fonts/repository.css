@@ -25,3 +25,4 @@ html{scrollbar-gutter:stable}
 @media(min-width:1500px){.inspector-layout{grid-template-columns:minmax(0,1fr) clamp(370px,29%,680px)}#dock{display:block;border-left:1px solid var(--line);height:clamp(300px,65vh,920px);overflow:hidden}#dock .panel-content{animation:panel-in .18s ease-out}@keyframes panel-in{from{opacity:.4;transform:translateY(3px)}}}
 @media(prefers-reduced-motion:reduce){*,*::before{animation-duration:.001ms!important;transition-duration:.001ms!important}}
 #prrows article{border-top:1px solid var(--line);padding:12px 16px}#prrows article>p{color:var(--muted);margin:4px 0}#prrows pre{max-height:15rem;overflow:auto}#prrows a{overflow-wrap:anywhere}#prwatch .tools{align-items:center}
+.usage-status{display:block;font:12px/1.55 Inter,"Noto Sans SC",sans-serif;color:var(--muted);margin-top:3px}
